@@ -1,0 +1,19 @@
+[package]
+name = "wireloom"
+description = "Compiles .wl wiring scripts into interactive harness diagrams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wl-syntax.workspace = true
+wl-core.workspace = true
+wl-layout.workspace = true
+wl-render.workspace = true
+ariadne.workspace = true
+clap.workspace = true
+serde_json.workspace = true

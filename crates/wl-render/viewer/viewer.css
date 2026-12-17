@@ -1,0 +1,199 @@
+/* Wireloom viewer: screen and print styles. Embedded verbatim by the HTML backend. */
+:root {
+  --ink: #1f2933;
+  --muted: #6b7785;
+  --line: #36404a;
+  --paper: #ffffff;
+  --bg: #e9ecef;
+  --accent: #1e6fd9;
+  font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+body { display: flex; flex-direction: column; overflow: hidden; }
+
+#wl-toolbar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+  background: #fff; border-bottom: 1px solid #ccd3da; font-size: 13px; flex: none;
+}
+#wl-toolbar .tb-name { font-weight: 600; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
+#wl-toolbar button {
+  font: inherit; padding: 4px 12px; border: 1px solid #b8c2cc; border-radius: 4px; background: #f8f9fa; cursor: pointer;
+}
+#wl-toolbar button:hover { background: #eef2f6; }
+#wl-toolbar #wl-save.dirty { background: var(--accent); border-color: var(--accent); color: #fff; }
+#wl-status { color: var(--muted); white-space: nowrap; }
+#wl-toolbar .tb-help { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#wl-stage { flex: 1; min-height: 0; }
+#wl-svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; touch-action: none; }
+#wl-svg.panning { cursor: grabbing; }
+
+/* sheet */
+.sheet { fill: var(--paper); stroke: #c3cad1; stroke-width: 1; }
+.sheet-frame { fill: none; stroke: var(--line); stroke-width: 1.5; }
+
+/* wires */
+.wire polyline, .wire > path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.wire .w-outline { stroke: transparent; stroke-width: 4.5; }
+.wire.light .w-outline { stroke: #5b6670; }
+.wire .w-base { stroke-width: 2.6; }
+.wire .w-stripe { stroke-width: 2.6; stroke-dasharray: 7 7; stroke-linecap: butt; }
+.wire .w-hit { stroke: transparent; stroke-width: 12; cursor: move; pointer-events: stroke; }
+.wire:hover .w-outline, .wire.active .w-outline { stroke: var(--accent); stroke-opacity: .35; stroke-width: 9; }
+.w-label {
+  font-size: 9px; fill: var(--ink); text-anchor: middle; pointer-events: all; cursor: grab;
+  paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round;
+}
+
+.w-label:hover, .w-label.dragging { fill: var(--accent); stroke: #fff; stroke-width: 3.5px; }
+.w-label.dragging { cursor: grabbing; }
+.w-tag:hover rect, .w-tag.dragging rect { stroke: var(--accent); stroke-width: 1.6; }
+.w-tag:hover text, .w-tag.dragging text { stroke: none; }
+
+/* nodes */
+.node { cursor: move; }
+.node .body { fill: #fbfcfd; stroke: var(--line); stroke-width: 1.4; }
+.node.dragging .body, .node:hover .body { stroke: var(--accent); }
+.connector .header { fill: #e4e9ee; stroke: none; }
+.c-id { font-size: 12px; font-weight: 700; }
+.c-name { font-size: 10px; fill: var(--muted); }
+.cav { fill: #fff; stroke: #7a8590; stroke-width: .8; }
+.cav.empty { fill: #d5dbe0; }
+.cav-t { font-size: 5.5px; text-anchor: middle; fill: var(--ink); font-family: Consolas, "DejaVu Sans Mono", monospace; }
+.view-cap { font-size: 8px; text-anchor: middle; fill: #b4530a; font-weight: 600; letter-spacing: .04em; }
+.row-alt { fill: #f1f4f7; }
+.rows-sep { stroke: #c3cad1; stroke-width: 1; }
+.pin-n { font-size: 11px; font-weight: 600; font-family: Consolas, "DejaVu Sans Mono", monospace; }
+.pin-l { font-size: 11px; fill: #3e4c59; }
+.pin-dot { fill: var(--line); }
+.p-id { font-size: 11px; font-weight: 700; }
+.p-def { font-size: 10px; text-anchor: middle; fill: var(--muted); }
+.pp-n { font-size: 9px; fill: #27333f; font-family: Consolas, "DejaVu Sans Mono", monospace; }
+.p-label { font-size: 10px; fill: #3e4c59; }
+.p-label.above { transform: translateY(-11px); } /* clears the part ID */
+.node.end .body { fill: transparent; stroke: none; }
+.node.end:hover .body, .node.end.dragging .body { stroke: var(--accent); stroke-dasharray: 3 3; }
+.end-t { font-size: 11px; text-anchor: middle; }
+.node.cable .body { fill: #666; stroke: #666; }
+.node.cable:hover .body, .node.cable.dragging .body { stroke: var(--accent); }
+.cable-name { font-size: 11px; fill: #fff; text-anchor: middle; dominant-baseline: central; }
+.core-n { font-size: 10px; font-weight: 600; paint-order: stroke; stroke: var(--paper); stroke-width: 2.5px; }
+.block-t { font-size: 12px; font-weight: 700; text-anchor: middle; }
+.block-pin { font-size: 9px; }
+.core-n.tight { font-size: 8px; stroke-width: 2px; }
+.splice.bare .splice-dot { opacity: 0; }
+.splice.bare:hover .splice-dot { opacity: 1; }
+.splice .splice-dot { fill: #111; stroke: #fff; stroke-width: 1; }
+.splice:hover .splice-dot { fill: var(--accent); }
+
+/* frames, leader lines and tables */
+.frame { pointer-events: none; }
+.frame rect { fill: none; stroke: #555; stroke-width: 1.2; }
+.frame-t { font-size: 12px; font-weight: 700; }
+.leader { stroke: #555; stroke-width: 1.2; pointer-events: none; }
+.note.table .cell { fill: #fff; stroke: var(--line); stroke-width: 1; }
+.note.table .cell.head { fill: #eef1f4; }
+.cell-t { text-anchor: middle; }
+.cell-t.head { font-weight: 700; }
+.w-tag rect { stroke: #333; stroke-width: .8; }
+.w-tag text { stroke: none; font-weight: 600; }
+
+/* paired wires, buses, tags, legends and the banner title */
+.wire.pair-follow .w-hit { pointer-events: none; }
+.bus path { fill: none; stroke-linejoin: round; }
+.bus .b-outline { stroke: transparent; stroke-width: 4.9; }
+.bus.light .b-outline { stroke: #5b6670; }
+.bus .b-base { stroke-width: 3; }
+.bus .b-joint { stroke: #fff; stroke-width: .8; }
+.bus .b-joint.off { display: none; }
+.b-label {
+  font-size: 10px; font-weight: 700; fill: var(--ink); pointer-events: none;
+  paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round;
+}
+.p-pill { stroke: rgba(0, 0, 0, .4); stroke-width: .8; }
+.p-tag { font-size: 11px; font-weight: 700; }
+.note.tag .note-box { fill: none; stroke: none; }
+.note.legend .note-box { fill: #fff; stroke: #8a8f94; stroke-width: 1; stroke-dasharray: none; }
+.lg-title { font-size: 12px; font-weight: 700; }
+.lg-text { font-size: 11px; }
+.lg-line { stroke-width: 3.4; stroke-linecap: round; fill: none; }
+.lg-line.lg-outline { stroke: #5b6670; stroke-width: 5.2; }
+.lg-line.lg-stripe { stroke-dasharray: 6 6; stroke-linecap: butt; }
+.title-banner { pointer-events: none; }
+.tb-banner { font-size: 24px; font-weight: 700; text-anchor: middle; }
+.tb-banner-sub { font-size: 12px; text-anchor: middle; }
+.theme-installer .bus .b-base { stroke-width: 3.8; }
+
+/* pads, shells and terminals */
+.connector .shell { fill: none; }
+.connector .pad { fill: #f0d264; }
+.connector .hole { fill: #9a8a50; stroke: none; }
+.connector .terminal { fill: #eaf2fb; }
+.connector .screw { fill: #a9a9a9; stroke: var(--line); stroke-width: 1; }
+.lead, .slot { stroke: var(--line); stroke-width: 1.2; }
+.pad-t { font-size: 10px; text-anchor: middle; }
+.pad-v { text-anchor: start; }
+.pad-v.pad-e { text-anchor: end; }
+
+/* notes */
+.note { cursor: move; }
+.note-box { stroke-width: 1.4; stroke-dasharray: 6 4; }
+.note.info .note-box { fill: #eef5ff; stroke: #1e6fd9; }
+.note.warning .note-box { fill: #fff8e6; stroke: #d48806; }
+.note.danger .note-box { fill: #fff0f0; stroke: #cf1322; }
+.note.info .note-icon { fill: #1e6fd9; }
+.note.warning .note-icon { fill: #f0a500; }
+.note.danger .note-icon { fill: #cf1322; }
+.note-glyph { font-size: 12px; font-weight: 800; fill: #fff; text-anchor: middle; }
+.note-t { font-size: 12px; white-space: pre; }
+
+/* face-style connectors and in-box part text */
+.face-key { fill: #fff; stroke: var(--line); stroke-width: 1; }
+.face-t { font-size: 11px; font-weight: 700; text-anchor: middle; }
+.p-text { font-size: 11px; text-anchor: middle; }
+
+/* free-standing notes */
+.note.text .note-box, .note.heading .note-box, .note.subheading .note-box { fill: transparent; stroke: none; }
+.note.boxed .note-box, .note.caution .note-box { fill: none; stroke: #8a8f94; stroke-width: 2; stroke-dasharray: 16 9; }
+.note.text .note-t, .note.boxed .note-t, .note.caution .note-t { font-size: 11px; font-weight: 700; }
+.note.heading .note-t { font-size: 30px; font-weight: 700; text-anchor: middle; }
+.note.subheading .note-t { font-size: 22px; font-weight: 700; text-anchor: middle; }
+.caution-icon { fill: #ffd21f; stroke: #222; stroke-width: 2.5; stroke-linejoin: round; }
+.caution-glyph { font-size: 18px; font-weight: 800; text-anchor: middle; }
+
+/* installer theme: only what the script writes, on a clean sheet */
+.theme-installer { font-family: Arial, "Liberation Sans", sans-serif; }
+.theme-installer .sheet-frame, .theme-installer .p-id, .theme-installer .p-def,
+.theme-installer .pp-n, .theme-installer .pin-dot { display: none; }
+.theme-installer .wire .w-base, .theme-installer .wire .w-stripe { stroke-width: 3.4; }
+.theme-installer .wire.light .w-outline { stroke: transparent; }
+.theme-installer .wire.light:hover .w-outline { stroke: var(--accent); }
+.theme-installer .w-label { font-size: 10px; fill: #111; }
+.theme-installer .part .body { fill: #fff; }
+.theme-installer .p-label.above { transform: none; }
+.theme-installer .p-label { font-size: 12px; font-weight: 700; fill: #111; }
+.tb-field { font-style: italic; }
+
+/* title block */
+.title-block { cursor: move; }
+.tb-box { fill: #fff; stroke: var(--line); stroke-width: 1.5; }
+.tb-line { stroke: var(--line); stroke-width: 1; }
+.tb-title { font-size: 16px; font-weight: 700; }
+.tb-sub { font-size: 12px; fill: #3e4c59; }
+.tb-cap { font-size: 7.5px; fill: var(--muted); letter-spacing: .06em; }
+.tb-val { font-size: 12px; }
+
+@media print {
+  html, body { background: #fff; height: auto; overflow: visible; }
+  body { display: block; }
+  #wl-toolbar { display: none; }
+  #wl-stage { width: 100vw; height: calc(var(--pages, 1) * 100vh - 2px); overflow: hidden; }
+  .sheet { stroke: none; }
+  .wire:hover .w-outline, .wire.active .w-outline { stroke: transparent; }
+  .wire.light .w-outline { stroke: #5b6670; }
+  .node:hover .body { stroke: var(--line); }
+  .node.end:hover .body { stroke: none; }
+  .node.cable:hover .body { stroke: #666; }
+  .splice.bare:hover .splice-dot { opacity: 0; }
+}

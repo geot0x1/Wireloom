@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 64" width="120" height="64">
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="#1e6fd9"/>
+  <path d="M12 18 L22 46 L32 24 L42 46 L52 18" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="70" y="30" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#1f2933">Wire</text>
+  <text x="70" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#1e6fd9">loom</text>
+</svg>

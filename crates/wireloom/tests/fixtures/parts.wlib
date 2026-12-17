@@ -1,0 +1,13 @@
+// Stand-in parts for the command-line tests. Not a real library.
+partdef sensor_3wire {
+  size 90 x 60
+  pin V+  at 0,12 exit left
+  pin OUT at 0,28 exit left
+  pin 0V  at 0,44 exit left
+}
+
+partdef fuse {
+  size 60 x 24
+  pin 1 at 0,12  exit left
+  pin 2 at 60,12 exit right
+}
