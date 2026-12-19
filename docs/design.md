@@ -12,6 +12,33 @@ The core idea is to keep **electrical connectivity** and **visual geometry** apa
 - When you recompile with a layout file present, the compiler **merges** it. Your manual placement
   and routes are kept. New or changed connections are placed and routed automatically.
 
+### The person has the last word
+
+The compiler will sometimes put something in the wrong place, and the HTML viewer is where a person
+fixes it. This is a core feature, not a convenience. Compiler features, including automation, may
+grow freely; the viewer stays a small input surface for people (position and look of items), and the
+compiler never needs a person to edit the script or the layout file to fix a placement.
+
+Rules for any change:
+
+1. **Every item the compiler positions is movable.** Connectors, parts, splices, cables, blocks,
+   notes, legends, tables and the title block can be dragged and are saved in `.layout.json`
+   (§5.1). A new kind of item gets a drag and a layout entry in the same change.
+2. **A saved position always wins** over `at`, over automatic placement and over any new
+   algorithm (§5.2). Better auto layout only changes what a sheet looks like before a person has
+   arranged it.
+3. **Derived things need no position of their own**: wires, frames, buses, leader lines and the
+   second wire of a pair are drawn from the items they belong to, so they follow when those move.
+   Declare each such kind in `DERIVED_CLASSES` in `wl-render/tests/movable.rs`, with the reason.
+4. **Known exception:** the banner title (§2.17) is fixed at the top of the sheet.
+5. **Keep the viewer thin.** Placement logic, checks and generation go in the compiler; the viewer
+   only moves things, re-draws what follows them, and saves. Do not make a sheet depend on viewer
+   state that `layoutJson()` does not write.
+
+`wl-render/tests/movable.rs` enforces 1 and 3: it fails when an element is drawn that is neither
+movable nor declared derived, when a saved position is not drawn where it says, and when
+`viewer.js` stops dragging or saving a movable kind.
+
 Status: Milestone 1 is implemented. Acceptance is covered by tests (§8).
 
 ---
