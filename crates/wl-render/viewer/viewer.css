@@ -175,6 +175,45 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .theme-installer .p-label { font-size: 12px; font-weight: 700; fill: #111; }
 .tb-field { font-style: italic; }
 
+/* sheet styles: `sheet ... [style=NAME]`. They change colours only. `standard` is the default above;
+   `background=` on the sheet still wins over the paper colour. */
+.style-blueprint, .style-dark {
+  --ink: #e8eef5; --muted: #a9b8c8; --line: #dbe6f2; --paper: #17202b; --accent: #5cb2ff;
+}
+.style-blueprint { --ink: #f2f7ff; --muted: #bcd2f0; --line: #f2f7ff; --paper: #1c4f9c; --accent: #ffd54a; }
+:where(.style-blueprint, .style-dark) text { fill: var(--ink); }
+.style-blueprint .sheet, .style-dark .sheet { stroke: none; }
+.style-blueprint .node .body, .style-dark .node .body { fill: var(--paper); }
+.style-blueprint .connector .header, .style-dark .connector .header { fill: rgba(255, 255, 255, .12); }
+.style-blueprint .cav, .style-dark .cav { fill: var(--paper); stroke: var(--line); }
+.style-blueprint .cav.empty, .style-dark .cav.empty { fill: rgba(255, 255, 255, .15); }
+.style-blueprint .row-alt, .style-dark .row-alt { fill: rgba(255, 255, 255, .07); }
+.style-blueprint .rows-sep, .style-dark .rows-sep { stroke: rgba(255, 255, 255, .3); }
+.style-blueprint .pin-l, .style-blueprint .pp-n, .style-blueprint .p-label, .style-blueprint .tb-sub,
+.style-dark .pin-l, .style-dark .pp-n, .style-dark .p-label, .style-dark .tb-sub { fill: var(--ink); }
+.style-blueprint .c-name, .style-blueprint .p-def, .style-blueprint .tb-cap,
+.style-dark .c-name, .style-dark .p-def, .style-dark .tb-cap { fill: var(--muted); }
+.style-blueprint .face-key, .style-dark .face-key,
+.style-blueprint .note.table .cell, .style-dark .note.table .cell,
+.style-blueprint .tb-box, .style-dark .tb-box { fill: var(--paper); }
+.style-blueprint .note.table .cell.head, .style-dark .note.table .cell.head { fill: rgba(255, 255, 255, .14); }
+.style-blueprint .frame rect, .style-dark .frame rect, .style-blueprint .leader, .style-dark .leader { stroke: var(--muted); }
+.style-blueprint .note.legend .note-box, .style-dark .note.legend .note-box { fill: var(--paper); stroke: var(--muted); }
+.style-blueprint .note.info .note-box, .style-dark .note.info .note-box { fill: rgba(92, 178, 255, .15); }
+.style-blueprint .note.warning .note-box, .style-dark .note.warning .note-box { fill: rgba(255, 190, 60, .15); }
+.style-blueprint .note.danger .note-box, .style-dark .note.danger .note-box { fill: rgba(255, 90, 90, .15); }
+.style-blueprint .note.boxed .note-box, .style-blueprint .note.caution .note-box,
+.style-dark .note.boxed .note-box, .style-dark .note.caution .note-box { stroke: var(--muted); }
+.style-blueprint .caution-glyph, .style-dark .caution-glyph { fill: #222; }
+.style-blueprint .note-glyph, .style-dark .note-glyph { fill: #fff; }
+.style-blueprint .view-cap, .style-dark .view-cap { fill: #ffb870; }
+.style-blueprint .splice .splice-dot, .style-dark .splice .splice-dot { fill: var(--ink); stroke: var(--paper); }
+/* dark conductors (BK) need a halo to stay visible */
+.style-blueprint .wire:not(:hover):not(.active) .w-outline, .style-dark .wire:not(:hover):not(.active) .w-outline { stroke: rgba(255, 255, 255, .55); }
+.style-blueprint .w-label:hover, .style-dark .w-label:hover, .style-blueprint .w-label.dragging, .style-dark .w-label.dragging { stroke: var(--paper); }
+/* mono: black on white, wires in grey tones */
+.style-mono { filter: grayscale(1) contrast(1.15); }
+
 /* title block */
 .title-block { cursor: move; }
 .tb-box { fill: #fff; stroke: var(--line); stroke-width: 1.5; }

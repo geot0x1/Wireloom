@@ -73,6 +73,11 @@ impl SourceMap {
         id
     }
 
+    /// Replaces the text of a file, such as with its expansion.
+    pub fn set_text(&mut self, id: FileId, text: String) {
+        self.files[id.0 as usize].text = text;
+    }
+
     pub fn get(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]
     }

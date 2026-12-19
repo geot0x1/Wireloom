@@ -106,11 +106,12 @@ pub fn write_svg(out: &mut String, d: &Diagram, l: &LayoutState) {
     let sheet = d.sheet.size_px();
     let _ = writeln!(
         out,
-        r#"<svg id="wl-svg" class="theme-{}" xmlns="http://www.w3.org/2000/svg" viewBox="{} {} {} {}" data-sheet="{} {}">"#,
+        r#"<svg id="wl-svg" class="theme-{} style-{}" xmlns="http://www.w3.org/2000/svg" viewBox="{} {} {} {}" data-sheet="{} {}">"#,
         match d.theme {
             Theme::Standard => "standard",
             Theme::Installer => "installer",
         },
+        d.style.name(),
         num(vb.x),
         num(vb.y),
         num(vb.w),

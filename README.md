@@ -82,8 +82,8 @@ wire X1.3 -- S1.GND [color=BK]
 - **Block diagrams, frames, tables, notes, legends** and multi-page sheets.
 - **Looks:** standard or `installer` theme, banner titles, coloured paper, name tags, wire hops,
   rotated labels.
-- **Checks:** electrical rule checks, and warnings about overlaps, wires through boxes and items
-  off the sheet.
+- **Checks:** electrical rule checks, pins left without a wire, and warnings about overlaps,
+  wires through boxes and items off the sheet.
 - **Interactive viewer:** drag parts, drag wire segments, move labels, zoom, print. Everything is
   inline SVG, so the page still prints with JavaScript off.
 

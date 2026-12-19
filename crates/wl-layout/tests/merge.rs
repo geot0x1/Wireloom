@@ -240,22 +240,23 @@ fn a_rail_is_one_straight_line_with_its_end_outside() {
     let d = diagram(RAIL);
     let (state, _) = resolve(&d, None);
     let at = |s: &str| state.node_pos(d.find_node(s).unwrap());
-    let dots = [at("GND#1"), at("GND#2"), at("GND#3")];
+    let dots = [at("GND#@A.1"), at("GND#@B.1"), at("GND#@C.1")];
     assert!(dots.iter().all(|p| p.y == dots[0].y), "{dots:?}");
     // Each dot sits under the pin it taps.
     for (dot, x) in dots.iter().zip([120.0, 320.0, 520.0]) {
         assert_eq!(dot.x + 4.0, x);
     }
     assert!(
-        at("GND#1/end").x < dots[0].x,
+        at("GND#@A.1/end").x < dots[0].x,
         "the end leaves away from the rail"
     );
     // Saved dots stay put.
     let mut file = to_layout_file(&d, &state);
-    file.nodes.insert(id("GND#2"), Pos { x: 316.0, y: 400.0 });
+    file.nodes
+        .insert(id("GND#@B.1"), Pos { x: 316.0, y: 400.0 });
     let (merged, _) = resolve(&d, Some(&file));
     assert_eq!(
-        merged.node_pos(d.find_node("GND#2").unwrap()),
+        merged.node_pos(d.find_node("GND#@B.1").unwrap()),
         Point::new(316.0, 400.0)
     );
 }
@@ -372,4 +373,65 @@ fn a_saved_label_for_a_missing_wire_is_stale() {
     );
     let (_, report) = resolve(&d, Some(&file));
     assert_eq!(report.stale, [id("GONE--X.1")]);
+}
+
+#[test]
+fn old_position_based_splice_ids_are_read_as_stable_ones() {
+    let d = diagram(RAIL);
+    let (state, _) = resolve(&d, None);
+    let mut file = to_layout_file(&d, &state);
+    // A file saved before splice IDs were stable.
+    let p = file.nodes.remove(&id("GND#@B.1")).unwrap();
+    file.nodes.insert(id("GND#2"), Pos { x: 316.0, y: 400.0 });
+    let _ = p;
+    let (merged, report) = resolve(&d, Some(&file));
+    assert_eq!(
+        merged.node_pos(d.find_node("GND#@B.1").unwrap()),
+        Point::new(316.0, 400.0)
+    );
+    assert!(report.stale.is_empty(), "{:?}", report.stale);
+}
+
+#[test]
+fn inserting_a_splice_keeps_the_saved_position_of_the_others() {
+    let d = diagram(RAIL);
+    let (state, _) = resolve(&d, None);
+    let mut file = to_layout_file(&d, &state);
+    file.nodes
+        .insert(id("GND#@C.1"), Pos { x: 516.0, y: 480.0 });
+    let with_new = RAIL
+        .replace("splice { B.1 }", "splice { B.1 } splice { D.1 }")
+        .replace(
+            "part C: tag at 500,100",
+            "part C: tag at 500,100\npart D: tag at 700,100",
+        );
+    let d2 = diagram(&with_new);
+    let (merged, report) = resolve(&d2, Some(&file));
+    assert_eq!(
+        merged.node_pos(d2.find_node("GND#@C.1").unwrap()),
+        Point::new(516.0, 480.0)
+    );
+    assert!(report.stale.is_empty(), "{:?}", report.stale);
+}
+
+#[test]
+fn layout_status_lists_orphans_unplaced_and_shadowed() {
+    let d = diagram(BASE);
+    let (state, _) = resolve(&d, None);
+    let mut file = to_layout_file(&d, &state);
+    file.nodes.remove(&id("X2"));
+    file.nodes.insert(id("GONE"), Pos { x: 8.0, y: 8.0 });
+    let s = wl_layout::layout_status(&d, &file);
+    assert_eq!(s.orphaned.len(), 1);
+    assert_eq!(s.orphaned[0].id, id("GONE"));
+    assert!(s.unplaced.contains(&id("X2")));
+    assert!(!s.is_clean());
+
+    let src = BASE.replace("part F1: fuse", "part F1: fuse at 400,400");
+    let d2 = diagram(&src);
+    let mut file = to_layout_file(&d2, &resolve(&d2, None).0);
+    file.nodes.insert(id("F1"), Pos { x: 200.0, y: 8.0 });
+    let s = wl_layout::layout_status(&d2, &file);
+    assert_eq!(s.shadowed.len(), 1, "{:?}", s.shadowed);
+    assert!(s.shadowed[0].contains("F1"));
 }

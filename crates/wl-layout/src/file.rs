@@ -95,6 +95,24 @@ impl LayoutFile {
         Ok(f)
     }
 
+    /// Reads entries keyed by an old, order-based ID (`d.aliases`) as the stable ID that
+    /// replaces it. An entry already under the new ID wins. Only this in-memory copy changes.
+    pub fn migrate(&mut self, d: &wl_core::ir::Diagram) {
+        fn rename<V>(m: &mut BTreeMap<ElemId, V>, old: &ElemId, new: &ElemId) {
+            if !m.contains_key(new) {
+                if let Some(v) = m.remove(old) {
+                    m.insert(new.clone(), v);
+                }
+            }
+        }
+        for (old, new) in &d.aliases {
+            rename(&mut self.nodes, old, new);
+            rename(&mut self.wires, old, new);
+            rename(&mut self.notes, old, new);
+            rename(&mut self.label_pos, old, new);
+        }
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("layout file serializes")
     }

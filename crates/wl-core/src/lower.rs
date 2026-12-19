@@ -26,6 +26,9 @@ pub struct Compilation {
     pub sources: SourceMap,
     pub diagram: Option<Diagram>,
     pub diagnostics: Vec<Diagnostic>,
+    /// W0205, one for each component with pins that have no wire. Kept apart because only `check`
+    /// reports them.
+    pub unconnected: Vec<Diagnostic>,
     /// What the script can use from its own file and its imports. Filled even when there are
     /// errors in the diagram itself.
     pub catalog: Catalog,
@@ -77,6 +80,7 @@ pub fn compile(root: &Path, loader: &dyn SourceLoader, opts: &CompileOptions) ->
         sources: cx.sources,
         diagram,
         diagnostics: cx.diags.into_vec(),
+        unconnected: cx.unconnected,
         catalog,
     }
 }
@@ -162,6 +166,8 @@ struct Lowerer<'a> {
     /// Modules being expanded, to catch recursion.
     stack: Vec<usize>,
     groups: Vec<Group>,
+    /// Old order-based IDs and the stable IDs that replace them.
+    aliases: Vec<(ElemId, ElemId)>,
     /// Ports of each module instance, by full instance ID.
     instances: HashMap<String, BTreeMap<String, PinRef>>,
     notes: Vec<Note>,
@@ -177,6 +183,9 @@ struct Lowerer<'a> {
     node_index: HashMap<ElemId, NodeIdx>,
     /// Every user-declared ID (nodes, explicit wires, nets, notes) with its first definition.
     declared: HashMap<String, Span>,
+    /// Pins the script lists as `unused`.
+    unused: Vec<PinRef>,
+    unconnected: Vec<Diagnostic>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -195,6 +204,7 @@ impl<'a> Lowerer<'a> {
             cx: Context::default(),
             stack: Vec::new(),
             groups: Vec::new(),
+            aliases: Vec::new(),
             instances: HashMap::new(),
             notes: Vec::new(),
             max_note_w: f64::INFINITY,
@@ -205,6 +215,8 @@ impl<'a> Lowerer<'a> {
             nodes: Vec::new(),
             node_index: HashMap::new(),
             declared: HashMap::new(),
+            unused: Vec::new(),
+            unconnected: Vec::new(),
         }
     }
 
@@ -340,7 +352,8 @@ impl<'a> Lowerer<'a> {
         }
         self.cx.page = 0;
         // Checking a library on its own expands every module in it, so mistakes show up.
-        if root.extension().is_some_and(|e| e == "wlib") {
+        let is_library = root.extension().is_some_and(|e| e == "wlib");
+        if is_library {
             for item in items {
                 if let Item::Module(m) = item {
                     let id = m.name.clone();
@@ -358,6 +371,7 @@ impl<'a> Lowerer<'a> {
 
         let (color_names, rotated_labels) = self.lower_wire_labels(items);
         let buses = std::mem::take(&mut nets.buses);
+        let through = nets.through.clone();
         let (wires, nets) = nets.finish(self, color_names);
         let buses = self.finish_buses(buses);
         let mut notes = notes;
@@ -378,10 +392,13 @@ impl<'a> Lowerer<'a> {
         }
         self.cx.page = 0;
         notes.extend(legend_notes);
-        let (background, hop) = self.lower_sheet_look(items);
+        let (background, style, hop) = self.lower_sheet_look(items);
 
         self.check_grid(&wires);
         self.check_pages(&wires);
+        if !is_library && !self.diags.has_errors() {
+            self.unconnected = self.find_unconnected(&wires, &buses, &through);
+        }
 
         let theme = self.lower_theme(items);
         Some(Diagram {
@@ -396,8 +413,10 @@ impl<'a> Lowerer<'a> {
             rotated_labels,
             pages,
             background,
+            style,
             hop,
             buses,
+            aliases: std::mem::take(&mut self.aliases),
             assets: std::mem::take(&mut self.assets),
             groups: std::mem::take(&mut self.groups),
             node_index: std::mem::take(&mut self.node_index),
@@ -468,6 +487,89 @@ impl<'a> Lowerer<'a> {
         self.diags.extend(found);
     }
 
+    /// W0205 for the components a sheet can wire: its own, and the ports of its module instances.
+    /// What a module leaves open inside is its author's business.
+    fn find_unconnected(
+        &self,
+        wires: &[Wire],
+        buses: &[Bus],
+        through: &[(PinRef, PinRef)],
+    ) -> Vec<Diagnostic> {
+        let mut same = UnionFind::default();
+        for &(a, b) in through.iter().chain(&self.coincident_pins()) {
+            same.union(a, b);
+        }
+        let used: HashSet<PinRef> = wires
+            .iter()
+            .flat_map(|w| w.ends)
+            .chain(buses.iter().flat_map(|b| b.members.iter().copied()))
+            .chain(self.unused.iter().copied())
+            .map(|p| same.find(p))
+            .collect();
+
+        let mut open: Vec<(&str, Vec<&str>)> = Vec::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.place.group.is_some() {
+                continue;
+            }
+            let pins = match node.kind {
+                NodeKind::Connector(_) | NodeKind::Part(_) => &node.pins[..],
+                NodeKind::Block { named, .. } => &node.pins[..named],
+                NodeKind::Cable { .. } | NodeKind::Splice { .. } | NodeKind::End { .. } => continue,
+            };
+            let names = pins.iter().enumerate().filter_map(|(k, pin)| {
+                let pin_ref = PinRef {
+                    node: NodeIdx(i),
+                    pin: PinIdx(k),
+                };
+                // A pin drawn twice is reported once, where it is declared.
+                let root = same.find(pin_ref);
+                (root == pin_ref && !used.contains(&root)).then_some(pin.name.as_str())
+            });
+            open.push((node.id.as_str(), names.collect()));
+        }
+        for (id, ports) in self.instances.iter().filter(|(id, _)| !id.contains('/')) {
+            let names = ports
+                .iter()
+                .filter(|(_, pin)| !used.contains(&same.find(**pin)))
+                .map(|(name, _)| name.as_str());
+            open.push((id, names.collect()));
+        }
+        open.retain(|(_, names)| !names.is_empty());
+        open.sort_by_key(|(id, _)| self.declared[*id].start);
+        open.iter()
+            .map(|(id, names)| unconnected(id, names, self.declared[*id]))
+            .collect()
+    }
+
+    /// Pins of a part drawn at one point, as on a junction dot, are one terminal.
+    fn coincident_pins(&self) -> Vec<(PinRef, PinRef)> {
+        let mut pairs = Vec::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            if !matches!(node.kind, NodeKind::Part(_)) {
+                continue;
+            }
+            let at = |pin: &Pin| pin.anchors[0].pos;
+            for (k, pin) in node.pins.iter().enumerate() {
+                let first = node.pins.iter().position(|p| at(p) == at(pin));
+                pairs.extend(first.filter(|f| *f != k).map(|f| {
+                    let node = NodeIdx(i);
+                    (
+                        PinRef {
+                            node,
+                            pin: PinIdx(f),
+                        },
+                        PinRef {
+                            node,
+                            pin: PinIdx(k),
+                        },
+                    )
+                }));
+            }
+        }
+        pairs
+    }
+
     // ── files & imports ─────────────────────────────────────────────────────
 
     fn load_file(&mut self, path: &Path, import_span: Option<Span>) -> Option<LoadedFile> {
@@ -485,6 +587,20 @@ impl<'a> Lowerer<'a> {
             }
         };
         let id = self.sources.add(path, text);
+        // `let`, `repeat`, `${..}` and wire ranges become plain script before parsing. The sources
+        // then hold the expanded text, so every span points into what the parser saw.
+        match wl_syntax::expand(&self.sources.get(id).text) {
+            Ok(expanded) => self.sources.set_text(id, expanded),
+            Err(e) => {
+                let span = Span::new(id, e.offset, e.offset + e.len);
+                let d = Diagnostic::error("E0010", e.message).with_primary(span, "here");
+                self.diags.push(match e.help {
+                    Some(h) => d.with_help(h),
+                    None => d,
+                });
+                return None;
+            }
+        }
         let (ast, errs) = wl_syntax::parse(id, &self.sources.get(id).text);
         self.diags.extend(errs);
         Some(LoadedFile {
@@ -677,16 +793,25 @@ impl<'a> Lowerer<'a> {
         (sheet, view)
     }
 
-    /// `sheet ... [background=...]` and `wire_crossings`.
-    fn lower_sheet_look(&mut self, items: &[Item]) -> (Option<Color>, bool) {
-        let (mut background, mut hop) = (None, false);
+    /// `sheet ... [background=..., style=...]` and `wire_crossings`.
+    fn lower_sheet_look(&mut self, items: &[Item]) -> (Option<Color>, SheetStyle, bool) {
+        let (mut background, mut style, mut hop) = (None, SheetStyle::default(), false);
         for item in items {
             match item {
                 Item::Sheet { attrs, .. } => {
                     for a in attrs {
                         match a.key.node.as_str() {
                             "background" | "bg" => background = self.parse_color(&a.value),
-                            _ => self.unknown_attr(a, "background"),
+                            "style" => match SheetStyle::parse(&a.value.text) {
+                                Some(s) => style = s,
+                                None => self.error(
+                                    "E0113",
+                                    a.value.span,
+                                    format!("unknown sheet style `{}`", a.value.text),
+                                    "expected `standard`, `blueprint`, `dark` or `mono`",
+                                ),
+                            },
+                            _ => self.unknown_attr(a, "background, style"),
                         }
                     }
                 }
@@ -703,7 +828,7 @@ impl<'a> Lowerer<'a> {
                 _ => {}
             }
         }
-        (background, hop)
+        (background, style, hop)
     }
 
     /// The `wire_labels` settings: the language of colour names, and whether labels on
@@ -986,6 +1111,7 @@ impl<'a> Lowerer<'a> {
                 Item::Net(n) => self.lower_net(n, nets),
                 Item::Cable(c) => self.lower_cores(c, nets),
                 Item::Bus(b) => self.lower_bus(b, nets),
+                Item::Unused(u) => self.lower_unused(u),
                 _ => {}
             }
         }
@@ -2655,6 +2781,59 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    fn lower_unused(&mut self, u: &ast::UnusedDecl) {
+        for t in &u.targets {
+            let pins = match &t.pins {
+                None => self.all_pins(&t.node),
+                Some((first, None)) => self.resolve_pins(t, vec![first.node.clone()]),
+                Some((first, Some(last))) => match expand_range(&first.node, &last.node) {
+                    Ok(names) => self.resolve_pins(t, names),
+                    Err(why) => {
+                        self.error(
+                            "E0105",
+                            t.span,
+                            format!("malformed pin range `{}..{}`", first.node, last.node),
+                            why,
+                        );
+                        continue;
+                    }
+                },
+            };
+            self.unused.extend(pins);
+        }
+    }
+
+    fn resolve_pins(&mut self, t: &ast::UnusedTarget, names: Vec<String>) -> Vec<PinRef> {
+        names
+            .into_iter()
+            .filter_map(|name| {
+                self.resolve_pin(&ast::PinRef {
+                    node: t.node.clone(),
+                    pin: Spanned::new(name, t.span),
+                    span: t.span,
+                })
+            })
+            .collect()
+    }
+
+    /// Every pin of a component, or every port of a module instance.
+    fn all_pins(&mut self, id: &ast::Ident) -> Vec<PinRef> {
+        let full = self.full(&id.node);
+        if let Some(&node) = self.node_index.get(&ElemId::new(&full)) {
+            return (0..self.nodes[node.0].pins.len())
+                .map(|pin| PinRef {
+                    node,
+                    pin: PinIdx(pin),
+                })
+                .collect();
+        }
+        if let Some(ports) = self.instances.get(&full) {
+            return ports.values().copied().collect();
+        }
+        self.unknown_node(id);
+        Vec::new()
+    }
+
     fn lower_net(&mut self, n: &ast::NetDecl, nets: &mut NetBuilder) {
         let name = self.full(&n.name.node);
         let net_id = format!("net:{name}");
@@ -2696,10 +2875,22 @@ impl<'a> Lowerer<'a> {
         let (mut ok, mut count) = (true, 0);
         for (i, (block, members)) in blocks.into_iter().enumerate() {
             let number = (i + 1).to_string();
-            let tag = block
-                .and_then(|b| b.name.as_ref())
-                .map_or(number, |name| name.node.clone());
-            let id = format!("{name}#{tag}");
+            let named = block.and_then(|b| b.name.as_ref());
+            let tag = named.map_or(number.clone(), |name| name.node.clone());
+            let legacy = format!("{name}#{tag}");
+            // An unnamed block of several is named by its first pin, not by its place in the
+            // script, so adding a block before it keeps its saved position.
+            let id = match (block, named) {
+                (Some(_), None) => members
+                    .iter()
+                    .filter_map(|m| match &m.pin {
+                        ast::Endpoint::Pin(r) => Some(format!("{}.{}", r.node.node, r.pin.node)),
+                        ast::Endpoint::End(_) => None,
+                    })
+                    .min()
+                    .map_or(legacy.clone(), |p| format!("{name}#@{p}")),
+                _ => legacy.clone(),
+            };
             if let Some(block) = block {
                 if splices.iter().any(|s| s.id == id) {
                     self.error(
@@ -2747,7 +2938,11 @@ impl<'a> Lowerer<'a> {
                 count += 1;
                 list.push((target, style, span));
             }
-            splices.push(SpliceMembers { id, members: list });
+            splices.push(SpliceMembers {
+                id,
+                legacy,
+                members: list,
+            });
         }
         if !ok {
             return;
@@ -3550,6 +3745,8 @@ enum MemberEnd<'a> {
 /// The members of one splice, and its ID.
 struct SpliceMembers<'a> {
     id: String,
+    /// The ID older versions gave it, by position in the net.
+    legacy: String,
     members: Vec<(MemberEnd<'a>, WireStyle, Span)>,
 }
 
@@ -3684,8 +3881,12 @@ impl NetBuilder {
         }
 
         let (mut pins, mut legs, mut nodes) = (Vec::new(), Vec::new(), Vec::new());
-        let mut previous: Option<(String, PinRef)> = None;
+        let mut previous: Option<(String, String, PinRef)> = None;
         for splice in splices {
+            if splice.legacy != splice.id {
+                cx.aliases
+                    .push((ElemId::new(&splice.legacy), ElemId::new(&splice.id)));
+            }
             let mut node = splice_node(&splice.id, n.name.span);
             node.place.page = cx.cx.page;
             let node = cx.add_node(node);
@@ -3695,9 +3896,14 @@ impl NetBuilder {
                 pin: PinIdx(0),
             };
             // The trunk from the splice before.
-            if let Some((prev_id, prev_pin)) = previous {
+            if let Some((prev_id, prev_legacy, prev_pin)) = previous {
+                let trunk = format!("{prev_id}--{}", splice.id);
+                let old = format!("{prev_legacy}--{}", splice.legacy);
+                if old != trunk {
+                    cx.aliases.push((ElemId::new(old), ElemId::new(&trunk)));
+                }
                 self.wires.push(PendingWire {
-                    id: ElemId::new(format!("{prev_id}--{}", splice.id)),
+                    id: ElemId::new(trunk),
                     ends: [prev_pin, splice_pin],
                     style: net_style.clone(),
                     origin: WireOrigin::NetTrunk,
@@ -3715,7 +3921,24 @@ impl NetBuilder {
                         pins.push(pin);
                         pin
                     }
-                    MemberEnd::Free(e) => cx.add_end(e, &format!("{}/end", splice.id)).0,
+                    MemberEnd::Free(e) => {
+                        let (pin, k) = cx.add_end(e, &format!("{}/end", splice.id));
+                        if splice.legacy != splice.id {
+                            let sfx = if k > 1 {
+                                format!("~{k}")
+                            } else {
+                                String::new()
+                            };
+                            let old = format!("{}/end{sfx}", splice.legacy);
+                            let new = cx.pin_path(pin);
+                            cx.aliases.push((
+                                ElemId::new(format!("{name}/{old}")),
+                                ElemId::new(format!("{name}/{new}")),
+                            ));
+                            cx.aliases.push((ElemId::new(old), ElemId::new(new)));
+                        }
+                        pin
+                    }
                 };
                 legs.push(pin);
                 self.wires.push(PendingWire {
@@ -3730,7 +3953,7 @@ impl NetBuilder {
                     span,
                 });
             }
-            previous = Some((splice.id, splice_pin));
+            previous = Some((splice.id, splice.legacy, splice_pin));
         }
         self.named.push(NamedNet {
             name,
@@ -3756,12 +3979,18 @@ impl NetBuilder {
             };
             // A bus has no splice; its first pin stands for it.
             let first = n.splices.first().map_or(n.legs[0], splice);
-            for p in n.legs.iter().copied().chain(n.splices.iter().map(splice)) {
+            let members = || n.legs.iter().copied().chain(n.splices.iter().map(splice));
+            // A cable may already join this net to earlier ones. Look before the union: it can
+            // change the root that an earlier net is stored under.
+            let mut joined: Vec<usize> = Vec::new();
+            for p in members() {
+                let other = comp_net.get(&uf.find(p)).copied();
+                joined.extend(other.filter(|o| !joined.contains(o)));
+            }
+            for p in members() {
                 uf.union(p, first);
             }
-            // A cable may already join this net to an earlier one.
-            let root = uf.find(first);
-            if let Some(&other) = comp_net.get(&root) {
+            for other in joined {
                 cx.diags.push(
                     Diagnostic::error(
                         "E0111",
@@ -3774,7 +4003,7 @@ impl NetBuilder {
                     .with_secondary(self.named[other].span, "the other net"),
                 );
             }
-            comp_net.insert(root, i);
+            comp_net.insert(uf.find(first), i);
         }
         for w in self
             .wires
@@ -4086,6 +4315,22 @@ fn levenshtein(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+fn unconnected(id: &str, names: &[&str], span: Span) -> Diagnostic {
+    let noun = if names.len() == 1 { "pin" } else { "pins" };
+    Diagnostic::warning(
+        "W0205",
+        format!(
+            "`{id}` has {} {noun} with no wire: {}",
+            names.len(),
+            summarize_pins(names)
+        ),
+    )
+    .with_primary(span, "declared here")
+    .with_help(format!(
+        "wire them, or list those meant to stay open: `unused {id}.PIN`, or `unused {id}` for all"
+    ))
 }
 
 /// W0203: a position that is not on the drawing grid, so wires to it cannot run straight.

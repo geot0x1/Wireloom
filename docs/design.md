@@ -67,13 +67,13 @@ Rules:
 ### 2.2 Items
 
 ```
-item      = import | sheet | view | theme | wire_labels | wire_crossings | title | connector | partdef | module | use | part | wire | net | cable | block | image | frame | table | show | page | note | bus | legend
+item      = import | sheet | view | theme | wire_labels | wire_crossings | title | connector | partdef | module | use | part | wire | net | cable | block | image | frame | table | show | page | note | bus | legend | unused
 import    = "import" STRING ("as" ID)?
 module    = "module" ID "{" (connector | part | use | wire | net | note | port)* "}"
 use       = "use" ID ":" NAME ("at" NUM "," NUM)?
 port      = "port" PIN "=" pinref                        // only inside a module
 sheet     = "sheet" (("Letter"|"A4"|"A3"|"A2"|"A1") ("landscape"|"portrait")? | NUM "x" NUM) attrs?
-                                                         // [background=COLOUR]; §2.17
+                                                         // [background=COLOUR, style=standard|blueprint|dark|mono]; §2.17
 wire_crossings = "wire_crossings" ("hop"|"plain")        // §2.17
 view      = "connector_view" ("mating"|"rear")           // diagram-wide default
 theme     = "theme" ("standard"|"installer")
@@ -107,9 +107,11 @@ table     = "table" ID attrs? "{" row (";" row)* ";"? "}" ("at" NUM "," NUM)?
 row       = STRING ("|" STRING)*
 show      = "show" ID ":" ID attrs? ("at" NUM "," NUM)?        // §2.15
 page      = "page" STRING? "{" (connector | part | use | wire | net | cable | block
-            | image | frame | table | show | note)* "}"         // §2.14
+            | image | frame | table | show | note | bus | legend | unused)* "}"   // §2.14
 bus       = "bus" (ID | STRING) attrs? "{" (pinref ","?)* "}"     // §2.17
 legend    = "legend" ID attrs? "{" (COLOUR STRING? ","?)* "}" ("at" NUM "," NUM)?   // §2.17
+unused    = "unused" target ("," target)*                   // pins meant to have no wire; §3, W0205
+target    = ID ("." PIN (".." PIN)?)?                      // an ID alone is every pin, or every port
 note      = "note" ID KIND attrs? "{" STRING "}"    // KIND: info warning danger text heading
                                                    //       subheading boxed caution tag
 attrs     = "[" KEY ("=" value)? ("," KEY ("=" value)?)* "]"   // KEY alone means KEY=true
@@ -460,7 +462,7 @@ Every placeable or routable element has a stable string `ElemId`. These IDs are 
 | Wire with a free end | `W7`, or `<pin>--end`; the second on one pin is `<pin>--end~2` |
 | Free wire end | `W7/end`, or `<pin>/end`, `<pin>/end~2`. The text is not part of the ID |
 | Net | `net:<name>` |
-| Splice | `<net>#1`, `<net>#2`, … in block order, or `<net>#<name>` |
+| Splice | `<net>#<name>`; an unnamed block of several is `<net>#@<first pin, sorted>` (older files keyed `<net>#1`, `#2` are still read) |
 | Net leg | `<net>/<member pin>`, e.g. `+24V DC/F1.2` |
 | Net trunk | `<net>#1--<net>#2` |
 | Cable, block, image, frame, table, `show` | its declared ID |
@@ -550,6 +552,34 @@ same end.
 
 ---
 
+### 2.18 Expansion: constants, repeats and wire ranges
+
+A first pass turns these into plain `.wl` before the file is parsed, so a script says once what
+would take many lines. It is pure text: the same input always gives the same output, with no clock,
+random numbers or files. Diagnostics and `--boxes` refer to the expanded text; `wireloom expand`
+prints it. A file with none of these is not touched.
+
+```
+let GAP = 40                           // a number: arithmetic is worked out
+let LAMP = label_side=left, rotate=180 // anything else is text, pasted as written
+repeat i in 1..3 {                     // also `1..9 step 2`, `3..1`, and a list: `repeat n in [A, B] {`
+  part B$i: bulb [$LAMP, label="Bulb $i"] at 80,${68 + 160*(i-1)}
+  wire S$i.L1 -- B$i.L [color=RD]
+}                                      // the closing brace stands on its own line
+wire X1.1..4 -- S1.A1..A4 [label="D$#"] // four wires; `$#` is 1, 2, 3, 4
+```
+
+- `$name` pastes a constant, `${expr}` a calculation, `$$` a dollar sign. `//` comments are left
+  alone. A `let` inside a `repeat` is local to it, and a `repeat` can hold a `repeat`.
+- Calculations use `+ - * / %`, brackets, constants and `min max abs round floor ceil snap`
+  (`snap` rounds to the 4 px grid). Whole numbers print without a decimal point; others with up to
+  four decimals.
+- A wire range gives one `wire` for each pair of pins. The two ends have the same number of pins, or
+  one end is a single pin that every wire shares. A range may count down (`S1.4..1`). Both ends must
+  be plain pin names, not quoted ones. Attributes, `via` and `pairs` are copied to every wire, also
+  when they stand on the lines after it.
+- Limits: 10 000 values for one `repeat`, 8 levels, 100 000 lines in all (E0010).
+
 ## 3. Compile-time validation (ERC)
 
 | Code | Check | Severity |
@@ -563,6 +593,7 @@ same end.
 | E0106 | Pin count ≠ grid rows × cols (including `-` holes) | error |
 | E0107 | Duplicate pin in a connector or partdef | error |
 | E0108 | Unknown or malformed colour | error |
+| E0010 | Expansion failed: undefined `$name`, bad calculation, unclosed `repeat`, wire ranges of different length (§2.18) | error |
 | E0109 | Import or SVG file not found | error |
 | E0110 | Net with fewer than 2 members | error |
 | E0111 | Short circuit: one pin in two named nets, or a wire joining two named nets | error |
@@ -575,11 +606,18 @@ same end.
 | W0202 | Duplicate wire between the same two pins, or a pin listed twice in one net | warning |
 | W0203 | A partdef pin, `at` or `via` that is off the 4 px grid (§5.6) | warning |
 | W0204 | A `legend` with no wire colour to list (§2.17) | warning |
+| W0205 | A component has pins that no wire, net, cable or bus reaches and that `unused` does not list | warning, `check` only |
 | N0301 | A script position (`at`, `via`, `label_at`) that the saved layout overrides (§5.5) | note |
 | W0302 | A saved position, hand-drawn route or label position that the merge drops (§5.5) | warning, error with `--deny-layout-loss` |
 | W0401 | Two boxes or labels on the drawn sheet overlap | warning |
 | W0402 | A wire runs through a box or a label | warning |
 | W0403 | Something is partly off its sheet | warning |
+
+W0205 is reported once for each component, with all its open pins. A module instance is judged by its
+ports: what its pieces leave open inside is up to the module's author. A connector and its `show`
+copies count as one, and so do the pins of a part drawn at one point, as on a junction dot. Checking
+a `.wlib` on its own does not report it. `unused X1.3, X1.5..8, U1` lists the pins meant to stay open;
+it is allowed on the sheet and in a `page`, not in a module.
 
 W0401–W0403 look at the sheet as arranged, so they run after the layout merge
 (`wl_render::lint`, sharing the renderer's label placement). Text sizes are estimates, and a finding
@@ -819,6 +857,8 @@ The label sits at the midpoint of the longest segment.
 wireloom build <input.wl> [--layout <file>] [--out <file>] [--lib <dir>]... [--deny-layout-loss]
 wireloom check <input.wl> [--layout <file>] [--lib <dir>]... [--deny-layout-loss] [--boxes]
 wireloom parts <input.wl|.wlib> [--lib <dir>]...
+wireloom expand <input.wl>
+wireloom [--brief] <command> ...
 ```
 
 - `--layout` defaults to `<stem>.layout.json` next to the input, if that file exists. `check` reads
@@ -832,6 +872,9 @@ wireloom parts <input.wl|.wlib> [--lib <dir>]...
 - `parts` prints the partdefs, modules and library connectors the input can name, with sizes and
   pins. A connector (library or on the sheet) also shows `[grid RxC, fill columns, style S, cell WxH]`
   as far as it is written or implied. It still lists them when the script itself has errors.
+- `expand` prints the script after §2.18 has run, and writes nothing.
+- `--brief` (before or after the command) prints each diagnostic as one line,
+  `file:line:col: error[E0104] message (label). help: ...`, instead of the boxed report.
 - If any errors are found, the exit code is 1 and no output is written.
 
 ---

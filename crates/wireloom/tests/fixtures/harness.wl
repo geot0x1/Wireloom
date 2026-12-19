@@ -58,3 +58,5 @@ note N1 warning [attach=X1] {
   F1 must be a 5A slow-blow (T) fuse.
   """
 }
+
+unused X1.A3..A5, X1.B1..B3, X2.5..6

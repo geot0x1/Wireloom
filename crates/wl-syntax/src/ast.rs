@@ -64,6 +64,7 @@ pub enum Item {
     Note(NoteDecl),
     Bus(BusDecl),
     Legend(LegendDecl),
+    Unused(UnusedDecl),
 }
 
 impl Item {
@@ -94,6 +95,7 @@ impl Item {
             Item::Note(n) => n.span,
             Item::Bus(b) => b.span,
             Item::Legend(l) => l.span,
+            Item::Unused(u) => u.span,
         }
     }
 
@@ -125,6 +127,7 @@ impl Item {
             Item::Note(_) => "note",
             Item::Bus(_) => "bus",
             Item::Legend(_) => "legend",
+            Item::Unused(_) => "unused",
         }
     }
 }
@@ -320,6 +323,21 @@ pub struct BusDecl {
     pub name: Spanned<String>,
     pub attrs: Vec<Attr>,
     pub members: Vec<PinRef>,
+    pub span: Span,
+}
+
+/// `unused X1.3, X1.5..8, U1`: pins meant to have no wire.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnusedDecl {
+    pub targets: Vec<UnusedTarget>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnusedTarget {
+    pub node: Ident,
+    /// First pin, and the last one of a range. `None` is every pin of the component.
+    pub pins: Option<(PinName, Option<PinName>)>,
     pub span: Span,
 }
 

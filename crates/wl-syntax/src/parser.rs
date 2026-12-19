@@ -361,8 +361,9 @@ fn item<'a>(file: FileId) -> impl Parser<'a, &'a str, Item, Ex<'a>> + Clone {
         note(file),
         bus(file).boxed(),
         legend(file).boxed(),
+        unused(file).boxed(),
     ))
-    .labelled("item (import, sheet, theme, wire_labels, wire_crossings, title, connector, partdef, module, use, part, wire, net, cable, block, image, frame, table, show, page, note, bus, legend)")
+    .labelled("item (import, sheet, theme, wire_labels, wire_crossings, title, connector, partdef, module, use, part, wire, net, cable, block, image, frame, table, show, page, note, bus, legend, unused)")
     .boxed()
 }
 
@@ -755,6 +756,38 @@ fn bus<'a>(file: FileId) -> impl Parser<'a, &'a str, Item, Ex<'a>> + Clone {
         })
 }
 
+fn unused<'a>(file: FileId) -> impl Parser<'a, &'a str, Item, Ex<'a>> + Clone {
+    let pins = just('.')
+        .ignore_then(pin_name_raw(file))
+        .then(just("..").ignore_then(pin_name_raw(file)).or_not());
+    let target = ident_raw(file)
+        .then(pins.or_not())
+        .then_ignore(ws())
+        .map(|(node, pins)| {
+            let end = pins.as_ref().map_or(node.span, |(first, last)| {
+                last.as_ref().map_or(first.span, |l| l.span)
+            });
+            UnusedTarget {
+                span: node.span.to(end),
+                node,
+                pins,
+            }
+        });
+    kw(file, "unused")
+        .then(
+            target
+                .separated_by(sym(file, ","))
+                .at_least(1)
+                .collect::<Vec<_>>(),
+        )
+        .map(|(k, targets)| {
+            Item::Unused(UnusedDecl {
+                span: k.to(targets[targets.len() - 1].span),
+                targets,
+            })
+        })
+}
+
 fn legend<'a>(file: FileId) -> impl Parser<'a, &'a str, Item, Ex<'a>> + Clone {
     let entry = value(file)
         .then(string(file).or_not())
@@ -986,8 +1019,9 @@ fn page<'a>(file: FileId) -> impl Parser<'a, &'a str, Item, Ex<'a>> + Clone {
         note(file),
         bus(file).boxed(),
         legend(file).boxed(),
+        unused(file).boxed(),
     ))
-    .labelled("page item (connector, part, use, wire, net, cable, block, image, frame, table, show, note, bus, legend)")
+    .labelled("page item (connector, part, use, wire, net, cable, block, image, frame, table, show, note, bus, legend, unused)")
     .boxed();
     kw(file, "page")
         .then(string(file).or_not())

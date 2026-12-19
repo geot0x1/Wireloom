@@ -581,3 +581,159 @@ fn the_styles_fixture_uses_every_explainer_feature() {
         assert!(html.contains(needle), "missing {needle}");
     }
 }
+
+#[test]
+fn expand_prints_the_script_and_brief_is_one_line_per_problem() {
+    let dir = temp_dir("expand");
+    std::fs::write(
+        dir.join("e.wl"),
+        "let N = 2\nrepeat i in 1..N {\nwire A.$i -- B.${i + 1}\n}\n",
+    )
+    .unwrap();
+    let out = wireloom().arg("expand").arg(dir.join("e.wl")).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "\nwire A.1 -- B.2\nwire A.2 -- B.3\n"
+    );
+
+    std::fs::write(dir.join("bad.wl"), "part B$q: bulb\n").unwrap();
+    let out = wireloom()
+        .args(["--brief", "check"])
+        .arg(dir.join("bad.wl"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    let first = err.lines().next().unwrap();
+    assert!(first.contains("bad.wl:1:1: error[E0010] `q` is not defined"), "{err}");
+    assert!(!err.contains('╭'), "{err}");
+}
+
+#[test]
+fn layout_status_reports_and_writes_nothing() {
+    let dir = temp_dir("status");
+    let src = std::fs::read_to_string(repo().join(FIXTURE)).unwrap();
+    std::fs::write(dir.join("s.wl"), src).unwrap();
+    let layout = dir.join("s.layout.json");
+    std::fs::write(&layout, r#"{"schema":1,"nodes":{"GONE":{"x":8,"y":8}}}"#).unwrap();
+    let before = std::fs::read(&layout).unwrap();
+    let out = wireloom()
+        .args(["layout", "status"])
+        .arg(dir.join("s.wl"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("orphaned (1)") && text.contains("GONE"),
+        "{text}"
+    );
+    assert!(text.contains("unplaced"), "{text}");
+    assert_eq!(std::fs::read(&layout).unwrap(), before);
+}
+
+#[test]
+fn export_is_deterministic_csv_and_json() {
+    let run = |fmt: &str| {
+        let out = wireloom()
+            .args(["export", FIXTURE, "--format", fmt])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let csv = run("csv");
+    assert_eq!(csv, run("csv"));
+    assert!(csv.starts_with("from,to,colour,gauge,label\n"));
+    assert!(csv.contains("F1.1,X1.A1,RD,1mm2,"), "{csv}");
+    let json: serde_json::Value = serde_json::from_str(&run("json")).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), csv.lines().count() - 1);
+}
+
+#[test]
+fn diff_reports_netlist_changes_and_exit_code() {
+    let dir = temp_dir("diff");
+    let src = std::fs::read_to_string(repo().join(FIXTURE)).unwrap();
+    std::fs::write(dir.join("a.wl"), &src).unwrap();
+    // Same connections, different layout: no difference.
+    std::fs::write(dir.join("same.wl"), format!("{src}\n// moved\n")).unwrap();
+    let diff = |b: &str| {
+        wireloom()
+            .arg("diff")
+            .arg(dir.join("a.wl"))
+            .arg(dir.join(b))
+            .output()
+            .unwrap()
+    };
+    assert!(diff("same.wl").status.success());
+    std::fs::write(
+        dir.join("b.wl"),
+        src.replace(
+            "X1.A1 -- F1.1   [color=RD, gauge=1.0",
+            "X1.A1 -- F1.1   [color=OG, gauge=1.0",
+        )
+        .replace("X2.3  -- B1.OUT", "X2.3  -- B1.0V"),
+    )
+    .unwrap();
+    let out = diff("b.wl");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("rewired:")
+            && stdout.contains("changed:")
+            && stdout.contains("colour RD -> OG"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn export_and_diff_include_bus_connections() {
+    let dir = temp_dir("bus");
+    let write = |name: &str, bus: &str| {
+        let parts = "partdef m { size 40x40 pin IN at 20,0 exit up }\n\
+                     part M1: m at 80,200\npart M2: m at 180,200\npart M3: m at 280,200\n";
+        std::fs::write(dir.join(name), format!("{parts}{bus}\n")).unwrap();
+    };
+    write("a.wl", "bus L1 [color=RD] { M1.IN, M2.IN }");
+    write("order.wl", "bus L1 [color=RD] { M2.IN, M1.IN }");
+    write("moved.wl", "bus L1 [color=RD] { M1.IN, M3.IN }");
+    write("colour.wl", "bus L1 [color=BU] { M1.IN, M2.IN }");
+
+    let out = wireloom()
+        .arg("export")
+        .arg(dir.join("a.wl"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "from,to,colour,gauge,label\nM1.IN,net:L1,RD,,L1\nM2.IN,net:L1,RD,,L1\n"
+    );
+
+    let diff = |b: &str| {
+        let out = wireloom()
+            .arg("diff")
+            .arg(dir.join("a.wl"))
+            .arg(dir.join(b))
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    assert_eq!(diff("order.wl").0, Some(0));
+    let (code, text) = diff("moved.wl");
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("rewired: M2.IN -- net:L1") && text.contains("-> M3.IN -- net:L1"),
+        "{text}"
+    );
+    let (code, text) = diff("colour.wl");
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("colour RD -> BU"), "{text}");
+}

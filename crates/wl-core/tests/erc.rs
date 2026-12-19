@@ -480,14 +480,25 @@ fn splice_blocks_make_a_rail_of_dots_and_trunks() {
         wires,
         [
             "GND/X1.A1",
-            "GND/GND#1/end",
-            "GND#1--GND#mid",
+            "GND/GND#@X1.A1/end",
+            "GND#@X1.A1--GND#mid",
             "GND/X1.A2",
-            "GND#mid--GND#3",
+            "GND#mid--GND#@X1.A3",
             "GND/X1.A3",
             "GND/X1.A4",
         ]
     );
+    // Old position-based IDs stay readable as aliases of the stable ones.
+    let alias = |old: &str| {
+        d.aliases
+            .iter()
+            .find(|(o, _)| o.as_str() == old)
+            .map(|(_, n)| n.as_str().to_string())
+    };
+    assert_eq!(alias("GND#1").as_deref(), Some("GND#@X1.A1"));
+    assert_eq!(alias("GND#1/end").as_deref(), Some("GND#@X1.A1/end"));
+    assert_eq!(alias("GND#3").as_deref(), Some("GND#@X1.A3"));
+    assert_eq!(alias("GND#mid"), None);
     assert_eq!(d.nets.len(), 1);
     assert_eq!(d.nets[0].splices.len(), 3);
     assert_eq!(
@@ -667,6 +678,62 @@ fn terminals_pads_and_a_second_view_of_a_connector() {
     assert_eq!((tb.size.w, tb.size.h), (120.0, 88.0));
     assert!(tb.pins.iter().all(|p| p.anchors.len() == 2));
     assert_eq!(node("FRONT").pins.len(), node("X2").pins.len());
+}
+
+/// The order of the declarations decides which pin stands for a joined pair; the check must not care.
+#[test]
+fn a_short_is_found_whatever_the_declaration_order() {
+    let parts = [
+        "connector P { pins 1 }",
+        "connector Y { pins 1 }",
+        "connector Z { pins 1 }",
+    ];
+    let joins = [
+        ("cable C1 { #1 end \"in\" -- Y.1 }", "C1.L1", "C1.R1"),
+        ("show OTHER : X2", "X2.1", "OTHER.1"),
+    ];
+    for (join, left, right) in joins {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let decls = order.map(|i| parts[i]).join("\n");
+            for nets in [
+                format!("net A {{ {left}, P.1 }}\nnet B {{ {right}, Z.1 }}"),
+                format!("net A {{ P.1, {left} }}\nnet B {{ Z.1, {right} }}"),
+            ] {
+                for body in [
+                    format!("{decls}\n{join}\n{nets}"),
+                    format!("{join}\n{decls}\n{nets}"),
+                ] {
+                    let c = build(&body);
+                    assert_eq!(codes(&c), ["E0111"], "{body}\n{:#?}", c.diagnostics);
+                    let m = &c.diagnostics[0].message;
+                    assert!(m.contains("`A`") && m.contains("`B`"), "{m}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_net_joined_to_two_others_reports_both() {
+    let c = build(
+        r#"
+        connector Z { pins 1..3 }
+        cable C1 { #1 X1.A1 -- X1.A2  #2 X1.A3 -- X1.A4 }
+        net A { X1.A1, Z.1 }
+        net B { X1.A3, Z.2 }
+        net C { Z.3, X1.A2, X1.A4 }
+        "#,
+    );
+    assert_eq!(codes(&c), ["E0111", "E0111"], "{:#?}", c.diagnostics);
+    assert!(c.diagnostics[0].message.contains("`A`"));
+    assert!(c.diagnostics[1].message.contains("`B`"));
 }
 
 #[test]
@@ -907,6 +974,21 @@ fn a_legend_lists_the_colours_in_use_or_the_ones_it_names() {
 }
 
 #[test]
+fn sheet_style_is_read_and_checked() {
+    let c = build("sheet A4 landscape [style=blueprint, background=#003366]");
+    assert!(c.diagnostics.is_empty(), "{:#?}", c.diagnostics);
+    let d = c.diagram.unwrap();
+    assert_eq!(d.style, wl_core::ir::SheetStyle::Blueprint);
+    assert_eq!(d.background.unwrap().css(), "#003366");
+
+    let c = build("sheet A4 landscape");
+    assert_eq!(c.diagram.unwrap().style, wl_core::ir::SheetStyle::Standard);
+
+    let c = build("sheet A4 landscape [style=neon]");
+    assert_eq!(codes(&c), ["E0113"]);
+}
+
+#[test]
 fn sheet_looks_titles_and_tags_are_read() {
     let c = build(
         r#"
@@ -959,4 +1041,110 @@ fn short_hex_colours_are_accepted() {
         "#ffaa00"
     );
     assert!(wl_core::color::WireColor::parse("#fa").is_none());
+}
+
+/// Messages of the W0205 warnings, without the backquotes.
+fn unconnected(c: &Compilation) -> Vec<String> {
+    assert!(!c.has_errors(), "{:#?}", c.diagnostics);
+    assert!(c.unconnected.iter().all(|d| d.code == "W0205"));
+    c.unconnected
+        .iter()
+        .map(|d| d.message.replace('`', ""))
+        .collect()
+}
+
+/// Compiles `body` without the shared header, so every component is in the test.
+fn build_alone(body: &str) -> Compilation {
+    let loader = MemLoader::new()
+        .with("main.wl", body.to_string())
+        .with("lib.wlib", "connector PLUG { pins 1..2 }");
+    compile(Path::new("main.wl"), &loader, &CompileOptions::default())
+}
+
+#[test]
+fn unconnected_pins_are_listed_once_for_each_component() {
+    let c = build_alone("connector X1 { pins 1..5 }\nconnector X2 { pins 1 }\nwire X1.2 -- X2.1");
+    assert_eq!(unconnected(&c), ["X1 has 4 pins with no wire: 1, 3..5"]);
+    assert!(c.diagnostics.is_empty(), "only `check` reports them");
+    let span = c.unconnected[0].primary_span().unwrap();
+    assert_eq!(c.sources.slice(span), "X1");
+}
+
+#[test]
+fn every_kind_of_connection_counts() {
+    let c = build_alone(
+        "connector X1 { pins 1..6 }\n\
+         partdef p { size 40 x 40 pin A at 0,20 exit left pin B at 20,0 exit up }\n\
+         part P1: p\npart P2: p\n\
+         block B1 { size 80 x 40 left IN, OPEN }\n\
+         wire X1.1 -- end \"24V\"\n\
+         net N { X1.2, X1.3 }\n\
+         cable C1 { #1 X1.4 -- P1.A #2 X1.5 -- P2.A }\n\
+         bus L1 { P1.B, P2.B }\n\
+         wire X1.6 -- B1.IN",
+    );
+    assert_eq!(unconnected(&c), ["B1 has 1 pin with no wire: OPEN"]);
+}
+
+#[test]
+fn unused_marks_pins_ranges_and_whole_components() {
+    let decls = "connector X1 { pins 1..6 }\nconnector X2 { pins 1..9 }\n\
+                 module M { connector J { pins 1..3 } port A = J.1 port B = J.2 }\nuse U: M\n";
+    let c = build_alone(&format!("{decls}unused X1.1, X1.3..5, X2, U.A"));
+    assert_eq!(
+        unconnected(&c),
+        [
+            "X1 has 2 pins with no wire: 2, 6",
+            "U has 1 pin with no wire: B"
+        ]
+    );
+    let c = build_alone(&format!("{decls}page \"Two\" {{ unused X1, X2, U }}"));
+    assert!(unconnected(&c).is_empty());
+}
+
+#[test]
+fn unused_reports_unknown_names_and_bad_ranges() {
+    let decl = "connector X1 { pins 1..3 }\n";
+    for (line, code) in [
+        ("unused X9", "E0102"),
+        ("unused X1.7", "E0103"),
+        ("unused X1.2..5", "E0103"),
+        ("unused X1.3..1", "E0105"),
+    ] {
+        let c = build_alone(&format!("{decl}{line}"));
+        assert!(
+            codes(&c).iter().all(|k| *k == code),
+            "{line}: {:?}",
+            codes(&c)
+        );
+        assert!(c.has_errors(), "{line}");
+        assert!(c.unconnected.is_empty(), "{line}");
+    }
+}
+
+#[test]
+fn a_connector_shown_twice_is_wired_through_either_drawing() {
+    let c = build_alone(
+        "connector X1 { pins 1..3 }\nshow X1B: X1\nwire X1.1 -- end \"a\"\nwire X1B.2 -- end \"b\"",
+    );
+    assert_eq!(unconnected(&c), ["X1 has 1 pin with no wire: 3"]);
+}
+
+#[test]
+fn pins_at_one_point_are_one_terminal() {
+    let c = build_alone(
+        "partdef dot { size 8 x 8 pin l at 4,4 exit left pin r at 4,4 exit right }\n\
+         part J1: dot\npart J2: dot\nwire J1.r -- end \"a\"",
+    );
+    assert_eq!(unconnected(&c), ["J2 has 1 pin with no wire: l"]);
+}
+
+#[test]
+fn a_library_connector_is_reported_where_it_is_used() {
+    let c = build_alone("import \"lib.wlib\"\nuse X5: PLUG");
+    assert_eq!(unconnected(&c), ["X5 has 2 pins with no wire: 1, 2"]);
+    assert_eq!(
+        c.sources.slice(c.unconnected[0].primary_span().unwrap()),
+        "X5"
+    );
 }

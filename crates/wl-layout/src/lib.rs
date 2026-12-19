@@ -5,6 +5,7 @@ pub mod check;
 pub mod file;
 pub mod place;
 pub mod route;
+pub mod status;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -14,6 +15,7 @@ use wl_core::ir::{Diagram, ElemId, NodeIdx, WireIdx};
 pub use check::{LAYOUT_LOSS, OVERRIDDEN, check_layout, deny_layout_loss};
 pub use file::{LabelPos, LayoutFile, LayoutFileError, Pos, WireRoute};
 use route::{End, Shape};
+pub use status::{LayoutStatus, Orphan, layout_status};
 
 /// Where a position or route came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +103,9 @@ fn clean_label(p: LabelPos) -> LabelPos {
 pub fn resolve(d: &Diagram, saved: Option<&LayoutFile>) -> (LayoutState, MergeReport) {
     // The layout file counts from the corner of each element's sheet; here everything is on
     // one canvas.
-    let saved_file = &shift_pages(d, saved.cloned().unwrap_or_default(), 1.0);
+    let mut migrated = saved.cloned().unwrap_or_default();
+    migrated.migrate(d);
+    let saved_file = &shift_pages(d, migrated, 1.0);
     let top = |i: NodeIdx| Point::new(0.0, d.page_top(d.node(i).place.page));
     let mut report = MergeReport::default();
     let auto = place::place_nodes(d);

@@ -54,3 +54,5 @@ wire H3.2 -- H4.1 [color=GN]
 note T1 tag [fill=#f26b6b, color=#fff] { "Live" } at 560,540
 note T2 tag [fill=#222, color=#fff] { "Neutral" } at 660,540
 legend LG [title="Wire colours"] { RD "Live / Traveler", BK "Neutral", BN } at 800,540
+
+unused INV.L, INV.N, BAT.RN, M2.OUT, M3.OUT, H1.1, H2.2, H3.1, H4.2

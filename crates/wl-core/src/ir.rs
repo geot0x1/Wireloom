@@ -59,6 +59,8 @@ pub struct Diagram {
     pub pages: Vec<Option<String>>,
     /// Colour of the sheets, from `sheet ... [background=...]`.
     pub background: Option<Color>,
+    /// Look of the sheets, from `sheet ... [style=...]`.
+    pub style: SheetStyle,
     /// `wire_crossings hop`: a wire hops over the wires it crosses.
     pub hop: bool,
     /// Bars drawn from `bus`: a rail with a drop to each pin.
@@ -66,6 +68,9 @@ pub struct Diagram {
     pub assets: Vec<Asset>,
     /// One per top-level `use`: its pieces are placed and dragged together.
     pub groups: Vec<Group>,
+    /// `(old, new)`: IDs older versions gave to elements, by position in the script. A saved
+    /// layout keyed by an old ID is read as the new one.
+    pub aliases: Vec<(ElemId, ElemId)>,
     pub(crate) node_index: HashMap<ElemId, NodeIdx>,
 }
 
@@ -172,6 +177,43 @@ impl Default for Sheet {
         Sheet {
             name: SheetSize::A3,
             landscape: true,
+        }
+    }
+}
+
+/// How the sheet looks, from `sheet ... [style=...]`: paper, ink and line colours. It changes no
+/// text and no position; `Theme` decides what is written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SheetStyle {
+    /// White paper, dark ink.
+    #[default]
+    Standard,
+    /// White lines on blue paper.
+    Blueprint,
+    /// Light ink on a dark sheet.
+    Dark,
+    /// Pure black on white, for printing and photocopies.
+    Mono,
+}
+
+impl SheetStyle {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "standard" => Some(Self::Standard),
+            "blueprint" => Some(Self::Blueprint),
+            "dark" => Some(Self::Dark),
+            "mono" => Some(Self::Mono),
+            _ => None,
+        }
+    }
+
+    /// Name used in the CSS class `style-<name>`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Blueprint => "blueprint",
+            Self::Dark => "dark",
+            Self::Mono => "mono",
         }
     }
 }
