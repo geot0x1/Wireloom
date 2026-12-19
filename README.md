@@ -13,6 +13,19 @@ illustrated how-to sheets from the same language.
   <img src="docs/img/rpi5_weather_station.png" alt="Raspberry Pi 5 weather and security station wiring diagram" width="860">
 </p>
 
+## KiCad board wiring
+
+Generate a component-side wiring diagram from a PCB and short device assignments.
+The [board wiring guide](docs/board-wiring.md) covers the three views, artwork primitives,
+connector mapping and the [ControllerGateway example](examples/controllergateway.wl).
+
+```sh
+wireloom inspect board.kicad_pcb --connectors
+wireloom init --kicad board.kicad_pcb
+wireloom preview board.wl
+wireloom build board.wl --format html,svg,png,pdf
+```
+
 ## Gallery
 
 ### Electrical installation: a house panel

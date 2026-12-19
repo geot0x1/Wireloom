@@ -17,3 +17,6 @@ wl-render.workspace = true
 ariadne.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+resvg = "0.45"
+svg2pdf = "0.13"
+wl-illustrated = { path = "../wl-illustrated" }

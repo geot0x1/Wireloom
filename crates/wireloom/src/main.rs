@@ -1,7 +1,9 @@
 //! `wireloom` command-line interface.
 
 use std::cell::RefCell;
+use wl_illustrated as illustrated;
 mod netlist;
+mod output;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -9,14 +11,13 @@ use std::process::ExitCode;
 
 use ariadne::{Config, IndexType, Label, Report, ReportKind};
 use clap::{Parser, Subcommand};
-use wl_core::loader::SourceLoader;
 use wl_core::{Compilation, CompileOptions, compile, summarize_pins};
 use wl_layout::{
     LayoutFile, LayoutState, MergeReport, OVERRIDDEN, check_layout,
     deny_layout_loss as deny_layout_loss_in, layout_status, resolve,
 };
 use wl_render::lint::lint;
-use wl_render::{Backend, HtmlBackend, RenderInput, RenderOptions};
+use wl_render::{RenderInput, RenderOptions};
 use wl_syntax::{Diagnostic, Severity, SourceMap};
 
 mod explain;
@@ -38,8 +39,41 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Compile a script into an interactive HTML diagram.
+    /// List top-side PCB connectors and their pad nets.
+    Inspect {
+        input: PathBuf,
+        #[arg(long)]
+        connectors: bool,
+    },
+    /// Create a board view with editable connector labels.
+    Init {
+        #[arg(long)]
+        kicad: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Render a small PNG for visual review.
+    Preview {
+        input: PathBuf,
+        #[arg(long,default_value_t=1200,value_parser=clap::value_parser!(u32).range(1..=32768))]
+        width: u32,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Generate an automatically spaced board diagram without applying saved positions.
+    Arrange {
+        input: PathBuf,
+        #[arg(long)]
+        optimize: bool,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Compile to interactive HTML or standalone SVG, PNG and PDF.
     Build {
+        #[command(flatten)]
+        output: output::Output,
+        #[arg(long, value_enum)]
+        view: Option<illustrated::View>,
         /// The .wl script.
         input: PathBuf,
         /// Saved layout to merge. Default: <input stem>.layout.json next to the input, if present.
@@ -66,6 +100,9 @@ enum Command {
         /// Fail if building would drop saved positions or hand-drawn routes.
         #[arg(long)]
         deny_layout_loss: bool,
+        /// Print a compact validation summary.
+        #[arg(long,conflicts_with_all=["json","boxes"])]
+        summary: bool,
         /// Also list where every item, label and wire route ended up, one line each.
         #[arg(long)]
         boxes: bool,
@@ -79,9 +116,7 @@ enum Command {
         code: String,
     },
     /// Print the script after `let`, `repeat`, `${..}` and wire ranges are expanded. Writes nothing.
-    Expand {
-        input: PathBuf,
-    },
+    Expand { input: PathBuf },
     /// Inspect a saved layout without changing it.
     Layout {
         #[command(subcommand)]
@@ -132,38 +167,78 @@ enum ExportFormat {
     Json,
 }
 
-/// Reads imports and assets from disk.
-struct FsLoader;
-
-impl SourceLoader for FsLoader {
-    fn exists(&self, path: &Path) -> bool {
-        path.is_file()
-    }
-
-    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-}
-
 fn main() -> ExitCode {
     let cli = Cli::parse();
     BRIEF.store(cli.brief, std::sync::atomic::Ordering::Relaxed);
     let result = match cli.command {
+        Command::Inspect { input, connectors } => illustrated::inspect(&input, connectors),
+        Command::Init { kicad, out } => illustrated::init(&kicad, out),
+        Command::Preview { input, width, out } => build(
+            &input,
+            None,
+            out.or_else(|| Some(input.with_extension("preview.png"))),
+            vec![],
+            false,
+            output::Output {
+                format: vec![output::Format::Png],
+                png_width: Some(width),
+                pdf_size: None,
+            },
+            Default::default(),
+        ),
+        Command::Arrange {
+            input,
+            optimize,
+            out,
+        } => build(
+            &input,
+            None,
+            out.or_else(|| Some(input.with_extension("arranged.html"))),
+            vec![],
+            false,
+            output::Output {
+                format: vec![output::Format::Html],
+                png_width: None,
+                pdf_size: None,
+            },
+            illustrated::Settings {
+                automatic: true,
+                optimize,
+                ..Default::default()
+            },
+        ),
         Command::Build {
+            output,
+            view,
             input,
             layout,
             out,
             lib_dirs,
             deny_layout_loss,
-        } => build(&input, layout, out, lib_dirs, deny_layout_loss),
+        } => build(
+            &input,
+            layout,
+            out,
+            lib_dirs,
+            deny_layout_loss,
+            output,
+            illustrated::Settings {
+                view,
+                ..Default::default()
+            },
+        ),
         Command::Check {
             input,
             layout,
             lib_dirs,
             deny_layout_loss,
             boxes,
+            summary,
             json,
         } => {
+            if summary {
+                SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if json {
                 check_json(&input, layout, lib_dirs, deny_layout_loss)
             } else {
@@ -211,12 +286,23 @@ fn lib_search_path(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
-fn compile_and_report(input: &Path, lib_dirs: Vec<PathBuf>) -> Result<Compilation, String> {
+fn compile_and_report(
+    input: &Path,
+    lib_dirs: Vec<PathBuf>,
+) -> Result<(Compilation, PathBuf), String> {
+    compile_with(input, lib_dirs, Default::default())
+}
+fn compile_with(
+    input: &Path,
+    lib_dirs: Vec<PathBuf>,
+    settings: illustrated::Settings,
+) -> Result<(Compilation, PathBuf), String> {
     let opts = CompileOptions {
         lib_dirs: lib_search_path(lib_dirs),
     };
-    let c = compile(input, &FsLoader, &opts);
-    print_diagnostics(&c.sources, &c.diagnostics);
+    let loader = illustrated::prepare(input, settings)?;
+    let c = compile(input, &loader, &opts);
+    loader.report(input, &c.sources, &c.diagnostics, print_diagnostics);
     let errors = c.diagnostics.iter().filter(|d| d.is_error()).count();
     if errors > 0 {
         return Err(format!(
@@ -225,7 +311,7 @@ fn compile_and_report(input: &Path, lib_dirs: Vec<PathBuf>) -> Result<Compilatio
             if errors == 1 { "" } else { "s" }
         ));
     }
-    Ok(c)
+    Ok((c, loader.view.base(input)))
 }
 
 /// The saved layout of `input`: `--layout`, or `<stem>.layout.json` next to it if present.
@@ -313,8 +399,8 @@ fn layout_status_cmd(
     layout: Option<PathBuf>,
     lib_dirs: Vec<PathBuf>,
 ) -> Result<(), String> {
-    let c = compile_and_report(input, lib_dirs)?;
-    let saved = load_layout(input, layout)?;
+    let (c, base) = compile_and_report(input, lib_dirs)?;
+    let saved = load_layout(&base, layout)?;
     let Some(file) = &saved.file else {
         println!(
             "no saved layout ({}): everything is placed automatically",
@@ -375,9 +461,9 @@ fn check(
     deny_layout_loss: bool,
     boxes: bool,
 ) -> Result<(), String> {
-    let c = compile_and_report(input, lib_dirs)?;
+    let (c, base) = compile_and_report(input, lib_dirs)?;
     print_diagnostics(&c.sources, &c.unconnected);
-    let saved = load_layout(input, layout)?;
+    let saved = load_layout(&base, layout)?;
     let (state, report, layout_warnings, _) = merge_and_report(&c, &saved, deny_layout_loss, true)?;
     let d = c.diagram.as_ref().expect("no errors means a diagram");
     if boxes {
@@ -419,7 +505,7 @@ fn check(
 }
 
 fn export(input: &Path, format: ExportFormat, lib_dirs: Vec<PathBuf>) -> Result<(), String> {
-    let c = compile_and_report(input, lib_dirs)?;
+    let (c, _) = compile_and_report(input, lib_dirs)?;
     let rows = netlist::rows(c.diagram.as_ref().expect("no errors means a diagram"));
     print!(
         "{}",
@@ -432,8 +518,8 @@ fn export(input: &Path, format: ExportFormat, lib_dirs: Vec<PathBuf>) -> Result<
 }
 
 fn diff(old: &Path, new: &Path, lib_dirs: Vec<PathBuf>) -> Result<(), String> {
-    let a = compile_and_report(old, lib_dirs.clone())?;
-    let b = compile_and_report(new, lib_dirs)?;
+    let (a, _) = compile_and_report(old, lib_dirs.clone())?;
+    let (b, _) = compile_and_report(new, lib_dirs)?;
     let d = netlist::diff(
         &netlist::rows(a.diagram.as_ref().expect("diagram")),
         &netlist::rows(b.diagram.as_ref().expect("diagram")),
@@ -452,10 +538,11 @@ fn parts(input: &Path, lib_dirs: Vec<PathBuf>) -> Result<(), String> {
     let opts = CompileOptions {
         lib_dirs: lib_search_path(lib_dirs),
     };
-    let c = compile(input, &FsLoader, &opts);
+    let loader = illustrated::prepare(input, Default::default())?;
+    let c = compile(input, &loader, &opts);
     let cat = &c.catalog;
     if cat.parts.is_empty() && cat.modules.is_empty() {
-        print_diagnostics(&c.sources, &c.diagnostics);
+        loader.report(input, &c.sources, &c.diagnostics, print_diagnostics);
         return Err(format!("`{}` defines and imports nothing", input.display()));
     }
     for p in &cat.parts {
@@ -509,45 +596,59 @@ fn parts(input: &Path, lib_dirs: Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build(
     input: &Path,
     layout: Option<PathBuf>,
     out: Option<PathBuf>,
     lib_dirs: Vec<PathBuf>,
     deny_layout_loss: bool,
+    output: output::Output,
+    settings: illustrated::Settings,
 ) -> Result<(), String> {
-    let c = compile_and_report(input, lib_dirs)?;
-    let saved = load_layout(input, layout)?;
+    let (c, base) = compile_with(input, lib_dirs, settings)?;
+    let saved = if settings.automatic {
+        SavedLayout {
+            path: base.with_extension("arranged.layout.json"),
+            file: None,
+            name: format!("{}.arranged.layout.json", stem(&base)),
+        }
+    } else {
+        load_layout(&base, layout)?
+    };
     let (state, report, _, overridden) = merge_and_report(&c, &saved, deny_layout_loss, false)?;
     let d = c.diagram.as_ref().expect("no errors means a diagram");
 
     let stem = stem(input);
-    let out_path =
-        out.unwrap_or_else(|| input_dir(input).join(format!("{stem}.{}", HtmlBackend.extension())));
+    if out.is_some() && output.format.len() > 1 {
+        return Err("--out requires a single format".into());
+    }
     let opts = RenderOptions {
         layout_file_name: saved.name.clone(),
         fallback_title: stem,
     };
-    let mut buf = Vec::new();
-    HtmlBackend
-        .render(
-            &RenderInput {
-                diagram: d,
-                layout: &state,
-                opts: &opts,
-            },
-            &mut buf,
-        )
-        .map_err(|e| e.to_string())?;
-    std::fs::write(&out_path, buf)
-        .map_err(|e| format!("cannot write `{}`: {e}", out_path.display()))?;
+    let files = output::render(
+        &RenderInput {
+            diagram: d,
+            layout: &state,
+            opts: &opts,
+        },
+        &output,
+    )?;
+    for (format, buf) in output.format.iter().zip(files) {
+        let out_path = out
+            .clone()
+            .unwrap_or_else(|| base.with_extension(format.extension()));
+        std::fs::write(&out_path, buf)
+            .map_err(|e| format!("cannot write `{}`: {e}", out_path.display()))?;
 
-    eprintln!(
-        "built {} ({} nodes, {} wires)",
-        out_path.display(),
-        d.nodes.len(),
-        d.wires.len()
-    );
+        eprintln!(
+            "built {} ({} nodes, {} wires)",
+            out_path.display(),
+            d.nodes.len(),
+            d.wires.len()
+        );
+    }
     let unclear = lint(d, &state).len();
     if unclear > 0 {
         eprintln!("drawing: {unclear} readability warning(s) (`wireloom check` lists them)");
@@ -611,11 +712,18 @@ fn summarize_merge(r: &MergeReport) -> String {
     }
 }
 
+static SUMMARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static BRIEF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `wireloom expand`: the script as the compiler parses it.
 fn expand(input: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(input).map_err(|e| format!("cannot read `{}`: {e}", input.display()))?;
+    let text = std::fs::read_to_string(input)
+        .map_err(|e| format!("cannot read `{}`: {e}", input.display()))?;
+    let loader = illustrated::prepare(input, Default::default())?;
+    if let Some(script) = loader.generated.get(&wl_core::loader::normalize(input)) {
+        print!("{}", String::from_utf8_lossy(script));
+        return Ok(());
+    }
     match wl_syntax::expand(&text) {
         Ok(out) => {
             print!("{out}");
@@ -649,7 +757,10 @@ fn print_brief(sources: &SourceMap, diags: &[Diagnostic]) {
             Severity::Warning => "warning",
             Severity::Note => "note",
         };
-        let place = match d.primary_span().or_else(|| d.labels.first().map(|l| l.span)) {
+        let place = match d
+            .primary_span()
+            .or_else(|| d.labels.first().map(|l| l.span))
+        {
             Some(s) => {
                 let f = sources.get(s.file);
                 let (line, col) = line_col(&f.text, s.start);
@@ -663,7 +774,11 @@ fn print_brief(sources: &SourceMap, diags: &[Diagnostic]) {
             .filter(|l| !l.message.is_empty() && l.message != d.message)
             .map(|l| format!(" ({})", l.message))
             .unwrap_or_default();
-        let help = d.help.as_ref().map(|h| format!(". help: {h}")).unwrap_or_default();
+        let help = d
+            .help
+            .as_ref()
+            .map(|h| format!(". help: {h}"))
+            .unwrap_or_default();
         eprintln!("{place}{kind}[{}] {}{label}{help}", d.code, d.message);
     }
 }
@@ -723,9 +838,9 @@ fn check_collect(
     lib_dirs: Vec<PathBuf>,
     deny_layout_loss: bool,
 ) -> Result<(), String> {
-    let c = compile_and_report(input, lib_dirs)?;
+    let (c, base) = compile_and_report(input, lib_dirs)?;
     print_diagnostics(&c.sources, &c.unconnected);
-    let saved = load_layout(input, layout)?;
+    let saved = load_layout(&base, layout)?;
     let (state, _, _, _) = merge_and_report(&c, &saved, deny_layout_loss, true)?;
     let d = c.diagram.as_ref().expect("no errors means a diagram");
     print_diagnostics(&c.sources, &lint(d, &state));
@@ -801,6 +916,12 @@ fn print_diagnostics(sources: &SourceMap, diags: &[Diagnostic]) {
         })
     });
     if collected.is_some() {
+        return;
+    }
+    if SUMMARY.load(std::sync::atomic::Ordering::Relaxed) {
+        for d in diags.iter().filter(|d| d.is_error()) {
+            print_brief(sources, std::slice::from_ref(d));
+        }
         return;
     }
     if BRIEF.load(std::sync::atomic::Ordering::Relaxed) {

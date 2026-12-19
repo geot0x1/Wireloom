@@ -1,0 +1,18 @@
+[package]
+name = "wl-illustrated"
+description = "Board wiring declarations, validation and illustrated layouts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wl-syntax.workspace = true
+wl-core.workspace = true
+wl-render.workspace = true
+clap.workspace = true
+regex = "1"
+wl-kicad = { path = "../wl-kicad" }

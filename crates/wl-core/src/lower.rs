@@ -589,16 +589,18 @@ impl<'a> Lowerer<'a> {
         let id = self.sources.add(path, text);
         // `let`, `repeat`, `${..}` and wire ranges become plain script before parsing. The sources
         // then hold the expanded text, so every span points into what the parser saw.
-        match wl_syntax::expand(&self.sources.get(id).text) {
-            Ok(expanded) => self.sources.set_text(id, expanded),
-            Err(e) => {
-                let span = Span::new(id, e.offset, e.offset + e.len);
-                let d = Diagnostic::error("E0010", e.message).with_primary(span, "here");
-                self.diags.push(match e.help {
-                    Some(h) => d.with_help(h),
-                    None => d,
-                });
-                return None;
+        if !self.loader.already_expanded(path) {
+            match wl_syntax::expand(&self.sources.get(id).text) {
+                Ok(expanded) => self.sources.set_text(id, expanded),
+                Err(e) => {
+                    let span = Span::new(id, e.offset, e.offset + e.len);
+                    let d = Diagnostic::error("E0010", e.message).with_primary(span, "here");
+                    self.diags.push(match e.help {
+                        Some(h) => d.with_help(h),
+                        None => d,
+                    });
+                    return None;
+                }
             }
         }
         let (ast, errs) = wl_syntax::parse(id, &self.sources.get(id).text);

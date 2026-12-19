@@ -44,6 +44,7 @@ type Scope = HashMap<String, Val>;
 
 #[derive(Clone, Copy)]
 struct Line<'a> {
+    number: usize,
     off: usize,
     text: &'a str,
 }
@@ -53,13 +54,18 @@ pub fn expand(src: &str) -> Result<String, ExpandError> {
     if !needs_expansion(src) {
         return Ok(src.to_string());
     }
+    expand_with_lines(src).map(|(text, _)| text)
+}
+
+/// Return the one-based source line for each emitted line, including repeated statements.
+pub fn expand_with_lines(src: &str) -> Result<(String, Vec<usize>), ExpandError> {
     let mut lines = Vec::new();
     let mut off = 0;
     for text in src.split_inclusive('\n') {
-        lines.push(Line { off, text });
+        lines.push(Line { number: lines.len() + 1, off, text });
         off += text.len();
     }
-    let mut out = String::with_capacity(src.len());
+    let mut out = (String::with_capacity(src.len()), Vec::new());
     let mut scope = Scope::new();
     let mut budget = MAX_LINES;
     run(&lines, &mut scope, &mut out, 0, &mut budget)?;
@@ -131,6 +137,18 @@ fn zones(line: &str, block: &mut bool) -> Vec<Zone> {
     z
 }
 
+/// A declaration may start only outside a multiline literal. Retain the
+/// original line alongside its code so consumers can pass text through verbatim.
+pub fn source_lines(src: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut block = false;
+    src.lines().map(move |line| {
+        let literal = block;
+        let z = zones(line, &mut block);
+        let end = z.iter().position(|&c| c == Zone::Comment).unwrap_or(line.len());
+        (line, if literal { "" } else { line[..end].trim() })
+    })
+}
+
 /// The line without its comment and line end.
 fn code_of(line: &str) -> &str {
     let z = zones(line, &mut false);
@@ -165,7 +183,7 @@ fn err(l: Line<'_>, message: impl Into<String>, help: Option<&str>) -> ExpandErr
     }
 }
 
-fn emit(out: &mut String, text: &str, budget: &mut usize, at: Line<'_>) -> Result<(), ExpandError> {
+fn emit(out: &mut (String, Vec<usize>), text: &str, budget: &mut usize, at: Line<'_>) -> Result<(), ExpandError> {
     if *budget == 0 {
         return Err(err(
             at,
@@ -174,14 +192,15 @@ fn emit(out: &mut String, text: &str, budget: &mut usize, at: Line<'_>) -> Resul
         ));
     }
     *budget -= 1;
-    out.push_str(text);
+    out.1.push(at.number);
+    out.0.push_str(text);
     Ok(())
 }
 
 fn run(
     lines: &[Line<'_>],
     scope: &mut Scope,
-    out: &mut String,
+    out: &mut (String, Vec<usize>),
     depth: usize,
     budget: &mut usize,
 ) -> Result<(), ExpandError> {
@@ -225,8 +244,8 @@ fn run(
             emit(out, &text, budget, l)?;
         }
         // A last line without a line end is followed by nothing, except inside a `repeat`.
-        if depth > 0 && !out.ends_with('\n') {
-            out.push('\n');
+        if depth > 0 && !out.0.ends_with('\n') {
+            out.0.push('\n');
         }
     }
     Ok(())

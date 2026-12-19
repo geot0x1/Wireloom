@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 pub trait SourceLoader {
+    /// True only for sources that already went through the macro expander.
+    fn already_expanded(&self, _path: &Path) -> bool { false }
     fn exists(&self, path: &Path) -> bool;
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
 }

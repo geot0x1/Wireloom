@@ -1,5 +1,10 @@
 # Writing a Wireloom diagram
 
+For a physical PCB view, start with [board wiring](board-wiring.md).
+Use `wireloom inspect board.kicad_pcb --connectors` and `wireloom init --kicad board.kicad_pcb`.
+For a compact visual check, run `wireloom preview board.wl --width 1200`.
+
+
 What you need to write a `.wl` file. The full language and the reasons behind it are in
 [design.md](design.md); read it only for something this page does not cover.
 
